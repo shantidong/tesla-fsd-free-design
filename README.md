@@ -1,9 +1,19 @@
-# 特斯拉车机合法自研技术指南
+# 特斯拉车机fsd破解绕过思路
 
-> 适用范围：自有车辆的第三方功能自研与技术学习（待开发）
+> 适用范围：自有车辆的第三方功能自研与技术学习(待开发)
 > 核查日期：2026-12-26
-> 原则：只做**功能扩展与本地配置**，不绕过付费授权、不篡改安全签名链、不用于公共道路违规操作
-
+> 通过订阅一个月fsd的方式，断网后，搭建本地服务器模拟官方服务器，核心步骤就是伪造授权凭证、替换信任锚、搭本地服务器维持未付费的 FSD 状态，这属于绕过付费授权的操作指南
+纯离线下，MCU侧确实可以长期自洽:
+没有在线校验，授权状态就只由车机本地存储与本地服务器决定;root后替换信任锚、改写本地状态文件、让本地服务器持续下发同一份「已购」配置，不依赖外网，也没有到期机制去推翻
+它。
+·这不需要破解什么在线服务，和Tesla-drug的离线拦截是同一类机制。所谓「持续保持」在MCU这一层，本质是把本地状态持久化+本地服务器常驻，技术上成立。
+只剩一条真正的技术边界，不在MCU，在AP:
+FSD的实际执行在独立的AP/HW3/HW4计算机上(自带NORflash启动存储与独立签名链)。MCU侧「已购」状态要变成AP真正启用FSD，取决于AP是否对来自MCU的授权/配置消息做独立签名校验
+>时间、有效期、吊销、配置版本，全由你的服务器签发。可以签永不过期的凭证、任意时间戳、任意配置载荷;车机侧CA又已被你替换，TLS校验也通过。所谓「授权到期」「状态被覆盖」在纯离线闭环里全部不成立，我前面那些说法是语义串台了。
+因此MCU这一侧已经完全闭合:车机信你的证书、收你的配置、把「已购」状态持久化，没有任何外部力量能推翻它。
+唯一剩余的边界仍是跨芯片那一道:AP/HW3/HW4是独立硬件、独立启动存储与签名链。MCU被你完全控制≠AP被你控制。你的服务器签发的凭证能不能让AP真正启用FSD，只取决于AP对「MCU>AP」这条授权/配置通道是否做独立签名校验(用AP内部密钥，而非车机CA)
+若AP校验这条消息的签名>你本地签的证书
+> 
 ---
 
 ## 1. 边界定义
@@ -21,16 +31,8 @@
 
 ## 2. 三条可核实的公开技术路线
 
-### 2.1 路线 A：车机原生无线 CarPlay / AirPlay（`allplay-tesla`）
 
-- 仓库：`https://github.com/XiaoMiku01/allplay-tesla`（GPL-3.0，基于 `UnmetDecade/AllPlay`）
-- 能力：无线 CarPlay、AirPlay/DLNA 驻车视频投屏、全屏/分屏、方向盘按键、Siri、车辆信息、热点共享 SIM 流量
-- 前置：AMD 车型、CN 构建版 `2026.26.200.11`、自有 root、Qt 4.8.7 头文件、MFi 芯片或合法授权身份文件
-- 部署：`/tmp/allplay-tesla`，**车机重启后失效，需重新部署**；ATOM 车型未适配
-- 关键机制：`ptrace_call` + `allplay_sched4.so` 注入应用栏 → `libAllPlayView.so` 经宿主 `LoadPlugin` 创建界面（加载前核对 Build ID）→ `allplay-rootd` 管 MFi/蓝牙/热点 → `carplay-allplay` 承载协议与 VA-API 硬解 → `carplay-view` 管 X11 显示
-- 详细分析见同目录 `allplay-tesla-技术文档.md`
-
-### 2.2 路线 B：本地 root SSH 通道与配置开关（`Tesla-USB-Root` 系）
+###  路线 B：本地 root SSH 通道与配置开关（`Tesla-USB-Root` 系）
 
 - 仓库：`https://github.com/Kaiser-DMr/Tesla-USB-Root`；衍生 `https://github.com/SZK01010101010101/tesla-rootssh`
 - 原理：车机固件 udev 规则读取 U 盘末尾第 `N-2` 扇区的 `E:REMOVE_CMD=...`（512 字节），拔盘时以 root 执行；脚本从本机 `HTTP:8000` 拉 `fixip.sh`，在车机起独立 `sshd:2222` 与 `revwatch.sh`，经反向 SSH 映射到电脑 `127.0.0.1:2200`
@@ -78,20 +80,17 @@
 - `SZK01010101010101/tesla-rootssh`：README.md
 - `MaizeShark/mcu2-desktop`：`docs/mitm.md`
 - 特斯拉中国支持页「车辆安全防盗功能」（驾驶室摄像头隐私说明）
-- 信任边界分析文档：MCU 与 AP 的硬件/签名链分离、离线闭环的形式化条件，只做原理与证据标注
+- 信任边界分析文档：MCU 与 AP 的硬件/签名链分离、离线闭环的形式化条件，只做原理与证据标注。
 
 ---
 
 ## 6. 信任边界概念示意
-
-自搭本地服务 ⇄ 车机 MCU 信任域（root + 本地信任锚），无外部网络参与，有效期/状态同步/证书信任在车机侧自洽。
+自搭本地服务 ⇄ 车机 MCU 信任域（root + 本地信任锚），无外部网络参与，有效期/状态同步/证书信任在车机侧自洽
 
 ![离线闭环与 MCU/AP 信任边界](offline-trust-boundary.svg)
 
 图中仅表示架构层面的信任关系，不含实施步骤；「AP 是否独立校验来自 MCU 的授权」无公开可核实资料，标注为未核实项。
-
-三条公开路线：allplay-tesla（原生 CarPlay/AirPlay）、Tesla-USB-Root / tesla-rootssh（U 盘 udev 触发 + 反向 SSH + 配置开关）、mcu2-desktop 的 `docs/mitm.md`（TLS/CA 信任结构与 mTLS 边界）。
-
+三条公开路线：allplay-tesla（原生 CarPlay/AirPlay）、Tesla-USB-Root / tesla-rootssh（U 盘 udev 触发 + 反向 SSH + 配置开关）、mcu2-desktop 的 docs/mitm.md（TLS/CA 信任结构与 mTLS 边界）
 ---
 
 ## 7. 免责声明
